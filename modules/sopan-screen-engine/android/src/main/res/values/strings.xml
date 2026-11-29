@@ -1,0 +1,3 @@
+<resources>
+  <string name="sopan_accessibility_description">SOPAN reads only supported, non-banking screens when you tap Start Screen Guidance, so it can explain buttons one step at a time. It never reads passwords, OTPs, or UPI PINs.</string>
+</resources>

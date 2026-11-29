@@ -1,0 +1,39 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedInUser(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function hasNoSensitiveCredentials(data) {
+      return !data.keys().hasAny(['otp', 'pin', 'upiPin', 'password', 'cvv', 'rawMessage']);
+    }
+
+    match /users/{userId} {
+      allow read, write: if isSignedInUser(userId) && hasNoSensitiveCredentials(request.resource.data);
+
+      match /taskSessions/{sessionId} {
+        allow read, write: if isSignedInUser(userId) && hasNoSensitiveCredentials(request.resource.data);
+      }
+
+      match /learningProgress/{workflowId} {
+        allow read, write: if isSignedInUser(userId) && hasNoSensitiveCredentials(request.resource.data);
+      }
+
+      match /trustedContacts/{contactId} {
+        allow read, write: if isSignedInUser(userId) && hasNoSensitiveCredentials(request.resource.data);
+      }
+
+      match /safetyEvents/{eventId} {
+        allow read, write: if isSignedInUser(userId) && hasNoSensitiveCredentials(request.resource.data);
+      }
+    }
+
+    // Separate anonymised research collection (no PII allowed)
+    match /researchTrials/{trialId} {
+      allow create: if request.auth != null
+        && !request.resource.data.keys().hasAny(['name', 'phoneNumber', 'email', 'preferredName']);
+      allow read: if request.auth != null;
+    }
+  }
+}
