@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,8 +10,14 @@ import {
 } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import {
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+} from 'expo-audio';
 import { useSopan } from '@/context/SopanContext';
-import { classifyUserIntent } from '@/services/ai/orchestrator';
+import { classifyUserIntent, sendVoiceAudioToAI } from '@/services/ai/orchestrator';
 import { speechService } from '@/services/speech/speechService';
 import {
   loadConversationHistory,
@@ -29,7 +36,24 @@ export default function AssistantScreen() {
   const [inputText, setInputText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isListening, setIsListening] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+
+  const uriToBase64 = async (uri: string): Promise<string> => {
+    const res = await fetch(uri);
+    const blob = await res.blob();
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const base64 = result.includes(',') ? result.split(',')[1] ?? '' : result;
+        resolve(base64);
+      };
+      reader.onerror = () => reject(new Error('Failed to read audio'));
+      reader.readAsDataURL(blob);
+    });
+  };
 
   useEffect(() => {
     void (async () => {
@@ -37,6 +61,7 @@ export default function AssistantScreen() {
       setMessages(history);
     })();
     return () => {
+      speechService.stopListening();
       void speechService.stop();
     };
   }, []);
@@ -101,14 +126,103 @@ export default function AssistantScreen() {
     }
   };
 
-  const handleVoiceTap = () => {
-    // Native continuous STT requires a development build speech recognizer plugin;
-    // surface a clear, honest message and offer one-tap multilingual samples or typing.
-    setVoiceNotice(t.assistant.speechUnavailable);
-    void speechService.speak(t.assistant.speechUnavailable, {
-      language,
-      rate: profile?.accessibility.speechRate ?? 0.9,
-    });
+  const handleVoiceTap = async () => {
+    // Web uses built-in Web Speech API
+    if (Platform.OS === 'web') {
+      if (isListening) {
+        speechService.stopListening();
+        setIsListening(false);
+        return;
+      }
+
+      setVoiceNotice(null);
+      await speechService.stop();
+      const started = speechService.startListening({
+        language,
+        onResult: (transcript) => {
+          setIsListening(false);
+          void handleSend(transcript);
+        },
+        onError: (reason) => {
+          setIsListening(false);
+          setVoiceNotice(`${t.assistant.speechUnavailable} (${reason})`);
+        },
+        onEnd: () => setIsListening(false),
+      });
+
+      if (started) setIsListening(true);
+      return;
+    }
+
+    // Android / iOS (including Expo Go): record real microphone audio and send to Gemini voice API
+    if (isListening) {
+      setIsListening(false);
+      setIsLoading(true);
+      try {
+        await audioRecorder.stop();
+        const uri = audioRecorder.uri;
+        if (!uri) {
+          setVoiceNotice(t.assistant.errorMessage);
+          return;
+        }
+        const audioBase64 = await uriToBase64(uri);
+        const voiceResult = await sendVoiceAudioToAI(audioBase64, 'audio/mp4', language);
+        if (!voiceResult) {
+          setVoiceNotice(
+            'Could not reach the SOPAN AI backend for voice transcription. Start the backend server and set EXPO_PUBLIC_API_URL in .env to your PC IP (or type/tap a sample).'
+          );
+          return;
+        }
+
+        const userMsg: ConversationMessage = {
+          id: `msg_u_${Date.now()}`,
+          role: 'user',
+          text: voiceResult.transcript,
+          language,
+          timestamp: new Date().toISOString(),
+        };
+        const assistantMsg: ConversationMessage = {
+          id: `msg_a_${Date.now()}`,
+          role: 'assistant',
+          text: voiceResult.replyText,
+          language,
+          suggestedWorkflowId: voiceResult.suggestedWorkflowId,
+          isFallback: false,
+          timestamp: new Date().toISOString(),
+        };
+        setMessages((prev) => [...prev, userMsg, assistantMsg]);
+        await saveConversationMessage(userMsg);
+        await saveConversationMessage(assistantMsg);
+
+        if (profile?.accessibility.voiceOutputEnabled) {
+          void speechService.speak(voiceResult.replyText, {
+            language,
+            rate: profile.accessibility.speechRate,
+            onStart: () => setIsSpeaking(true),
+            onDone: () => setIsSpeaking(false),
+            onError: () => setIsSpeaking(false),
+          });
+        }
+      } catch {
+        setVoiceNotice(t.assistant.errorMessage);
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
+
+    // Start recording
+    setVoiceNotice(null);
+    await speechService.stop();
+    const perm = await requestRecordingPermissionsAsync();
+    if (!perm.granted) {
+      setVoiceNotice('Microphone permission is needed to listen to your voice.');
+      return;
+    }
+    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+    await audioRecorder.prepareToRecordAsync();
+    audioRecorder.record();
+    setIsListening(true);
   };
 
   const samples = [
@@ -126,16 +240,22 @@ export default function AssistantScreen() {
       {/* Quick Voice & Sample Prompts */}
       <View style={styles.topControls}>
         <SopanButton
-          label={isSpeaking ? t.assistant.stopSpeaking : t.assistant.tapToSpeak}
-          icon={isSpeaking ? 'stop-circle' : 'mic'}
-          variant={isSpeaking ? 'danger' : 'primary'}
+          label={
+            isSpeaking
+              ? t.assistant.stopSpeaking
+              : isListening
+                ? t.common.listening
+                : t.assistant.tapToSpeak
+          }
+          icon={isSpeaking ? 'stop-circle' : isListening ? 'radio' : 'mic'}
+          variant={isSpeaking ? 'danger' : isListening ? 'warning' : 'primary'}
           onPress={
             isSpeaking
               ? () => {
                   void speechService.stop();
                   setIsSpeaking(false);
                 }
-              : handleVoiceTap
+              : () => void handleVoiceTap()
           }
           style={{ flex: 1 }}
         />

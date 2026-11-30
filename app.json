@@ -46,7 +46,8 @@
       "./modules/sopan-screen-engine/app.plugin.js",
       "expo-font",
       "expo-status-bar",
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-audio"
     ],
     "experiments": {
       "typedRoutes": true

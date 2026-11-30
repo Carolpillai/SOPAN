@@ -39,6 +39,50 @@ async function callBackendAI(payload: AIRequestPayload): Promise<unknown | null>
   }
 }
 
+export interface VoiceAudioAIResult {
+  transcript: string;
+  replyText: string;
+  suggestedWorkflowId?: string;
+  needsClarification: boolean;
+}
+
+export async function sendVoiceAudioToAI(
+  audioBase64: string,
+  mimeType: string,
+  language: SupportedLanguage
+): Promise<VoiceAudioAIResult | null> {
+  if (!API_BASE_URL) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 18000);
+
+  try {
+    const response = await fetch(`${API_BASE_URL}/api/ai/voice`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audioBase64, mimeType, language }),
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    const raw = (await response.json()) as Record<string, unknown>;
+    if (typeof raw.replyText !== 'string' || !raw.replyText.trim()) return null;
+
+    return {
+      transcript: typeof raw.transcript === 'string' && raw.transcript.trim() ? raw.transcript.trim() : '(Voice message)',
+      replyText: raw.replyText.trim(),
+      suggestedWorkflowId:
+        typeof raw.suggestedWorkflowId === 'string' && raw.suggestedWorkflowId !== 'null'
+          ? raw.suggestedWorkflowId
+          : undefined,
+      needsClarification: Boolean(raw.needsClarification),
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Multilingual intent classification (English, Hindi, Marathi + transliterated phrases).
  * Uses secure server-side Gemini endpoint when available, with deterministic offline fallback.
@@ -87,10 +131,10 @@ export function deterministicIntentFallback(
       isFallback: true,
       replyText:
         language === 'hi'
-          ? 'बिल्कुल! मैं आपको एक-एक कदम समझाऊंगा। आइए बिजली का बिल भरने का पाठ शुरू करें।'
+          ? 'अरे बिल्कुल, चिंता मत कीजिए! मैं आपके साथ हूँ। चलिए साथ मिलकर एक-एक कदम बिजली का बिल भरना सीखते हैं।'
           : language === 'mr'
-            ? 'नक्कीच! मी तुम्हाला एक-एक पायरी समजावून सांगेन. चला वीज बिल भरण्याचा धडा सुरू करूया.'
-            : 'Of course! I will guide you one step at a time. Let us start the Electricity Bill lesson.',
+            ? 'अरे अजिबात काळजी करू नका! मी तुमच्या सोबत आहे. चला आपण मिळून एक-एक पायरीने वीज बिल भरायला शिकूया.'
+            : 'Of course, my friend! Do not worry at all—I am right here with you. Let us go through your electricity bill together, one calm step at a time.',
     };
   }
 
@@ -121,10 +165,10 @@ export function deterministicIntentFallback(
       isFallback: true,
       replyText:
         language === 'hi'
-          ? 'ज़रूर! मैं आपको सुरक्षित रूप से दस्तावेज़ डाउनलोड करना और उसे फ़ोन में ढूँढना सिखाऊंगा।'
+          ? 'ज़रूर दोस्त! हम अभी आपका दस्तावेज़ सुरक्षित तरीके से डाउनलोड करना और फ़ोन में ढूँढना सीखेंगे।'
           : language === 'mr'
-            ? 'नक्कीच! मी तुम्हाला सुरक्षितपणे डॉक्युमेंट डाउनलोड करणे आणि फोनमध्ये शोधणे शिकवेन.'
-            : 'Certainly! I will teach you how to download a document safely and find it in Downloads.',
+            ? 'नक्कीच! आपण आत्ताच सुरक्षितपणे डॉक्युमेंट डाउनलोड करणे आणि फोनमध्ये शोधणे शिकूया.'
+            : 'Happy to help, friend! I will walk you through downloading your document safely and finding it right on your phone.',
     };
   }
 

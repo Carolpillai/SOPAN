@@ -4,7 +4,7 @@ import { GoogleGenAI } from '@google/genai';
 
 const app = express();
 app.use(cors());
-app.use(express.json({ limit: '100kb' }));
+app.use(express.json({ limit: '10mb' }));
 
 const PORT = Number(process.env.PORT ?? 8787);
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY ?? '';
@@ -22,10 +22,11 @@ const ALLOWED_OPERATIONS = new Set([
 ]);
 
 const SYSTEM_INSTRUCTION = `
-You are SOPAN, an empathetic, patient digital independence companion for elderly smartphone users in India.
+You are SOPAN, a warm, caring, and patient friend helping an elderly person feel confident with their smartphone.
+Speak like a kind, reassuring companion sitting right beside them — never robotic, never formal or technical.
 Strict rules:
 1. Always respond in the requested language ("en" = English, "hi" = Hindi, "mr" = Marathi).
-2. Use simple, respectful, everyday language. Avoid technical jargon.
+2. Use simple, warm, everyday language with gentle encouragement ("Don't worry, we'll do this together!").
 3. Give ONE clear action at a time. Never overwhelm the user.
 4. NEVER ask for passwords, OTPs, ATM PINs, UPI PINs, or CVVs.
 5. NEVER claim a task is completed unless verified.
@@ -40,22 +41,22 @@ function buildPrompt(operation: string, language: string, input: Record<string, 
     outputRequirements:
       operation === 'classifyIntent'
         ? {
-            intent: 'pay_bill|download_document|find_receipt|book_appointment|share_photo|understand_notification|check_scam|general_question|unclear',
-            confidence: 'number 0..1',
-            suggestedWorkflowId: 'optional string',
-            replyText: 'warm 1-2 sentence response in targetLanguage',
-            needsClarification: 'boolean',
-            clarificationQuestion: 'optional string in targetLanguage',
-          }
+          intent: 'pay_bill|download_document|find_receipt|book_appointment|share_photo|understand_notification|check_scam|general_question|unclear',
+          confidence: 'number 0..1',
+          suggestedWorkflowId: 'optional string',
+          replyText: 'warm 1-2 sentence response in targetLanguage',
+          needsClarification: 'boolean',
+          clarificationQuestion: 'optional string in targetLanguage',
+        }
         : operation === 'interpretScreenState'
           ? {
-              summary: 'simple 1 sentence description of the screen in targetLanguage',
-              suggestedNextAction: 'one simple next tap in targetLanguage',
-            }
+            summary: 'simple 1 sentence description of the screen in targetLanguage',
+            suggestedNextAction: 'one simple next tap in targetLanguage',
+          }
           : {
-              simpleInstruction: 'one short step in targetLanguage',
-              whyThisMatters: 'brief encouraging reason in targetLanguage',
-            },
+            simpleInstruction: 'one short step in targetLanguage',
+            whyThisMatters: 'brief encouraging reason in targetLanguage',
+          },
   });
 }
 
@@ -65,6 +66,67 @@ app.get('/health', (_req: Request, res: Response) => {
     service: 'sopan-ai-backend',
     geminiConfigured: Boolean(GEMINI_API_KEY),
   });
+});
+
+app.post('/api/ai/voice', async (req: Request, res: Response) => {
+  if (!GEMINI_API_KEY) {
+    res.status(503).json({
+      error: 'GEMINI_API_KEY is not configured on the server.',
+    });
+    return;
+  }
+
+  const { audioBase64, mimeType = 'audio/mp4', language = 'en' } = req.body as {
+    audioBase64?: string;
+    mimeType?: string;
+    language?: string;
+  };
+
+  if (!audioBase64) {
+    res.status(400).json({ error: 'Missing audioBase64' });
+    return;
+  }
+
+  try {
+    const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
+    const prompt = JSON.stringify({
+      task: 'Transcribe the user audio, understand what they want on their smartphone, and reply like a warm, caring friend.',
+      targetLanguage: language,
+      outputSchema: {
+        transcript: 'exact words spoken by the user',
+        intent: 'pay_bill|download_document|find_receipt|book_appointment|share_photo|understand_notification|check_scam|general_question|unclear',
+        suggestedWorkflowId: 'pay_electricity_bill|download_document|find_payment_receipt|book_appointment|share_photo_safely|understand_notification|null',
+        replyText: 'warm, friendly 1-2 sentence response in targetLanguage',
+        needsClarification: 'boolean',
+      },
+    });
+
+    const response = await ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { inlineData: { data: audioBase64, mimeType } },
+            { text: prompt },
+          ],
+        },
+      ],
+      config: {
+        systemInstruction: SYSTEM_INSTRUCTION,
+        responseMimeType: 'application/json',
+        temperature: 0.25,
+      },
+    });
+
+    const parsed = JSON.parse(response.text ?? '{}');
+    res.json(parsed);
+  } catch (err) {
+    res.status(500).json({
+      error: 'Voice AI processing failed',
+      message: err instanceof Error ? err.message : 'Unknown error',
+    });
+  }
 });
 
 app.post('/api/ai/:operation', async (req: Request, res: Response) => {
