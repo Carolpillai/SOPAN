@@ -43,7 +43,10 @@
       "expo-sqlite",
       "expo-secure-store",
       "expo-localization",
-      "./modules/sopan-screen-engine/app.plugin.js"
+      "./modules/sopan-screen-engine/app.plugin.js",
+      "expo-font",
+      "expo-status-bar",
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true

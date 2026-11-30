@@ -9,7 +9,7 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <SopanProvider>
-        <StatusBar style="dark" backgroundColor={SOPAN_COLORS.background} />
+        <StatusBar style="dark" />
         <Stack
           screenOptions={{
             headerShown: false,
