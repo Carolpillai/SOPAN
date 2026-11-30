@@ -16,6 +16,7 @@ import {
   setAudioModeAsync,
   useAudioRecorder,
 } from 'expo-audio';
+import { File } from 'expo-file-system';
 import { useSopan } from '@/context/SopanContext';
 import { classifyUserIntent, sendVoiceAudioToAI } from '@/services/ai/orchestrator';
 import { speechService } from '@/services/speech/speechService';
@@ -41,18 +42,15 @@ export default function AssistantScreen() {
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
 
   const uriToBase64 = async (uri: string): Promise<string> => {
-    const res = await fetch(uri);
-    const blob = await res.blob();
-    return await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const result = typeof reader.result === 'string' ? reader.result : '';
-        const base64 = result.includes(',') ? result.split(',')[1] ?? '' : result;
-        resolve(base64);
-      };
-      reader.onerror = () => reject(new Error('Failed to read audio'));
-      reader.readAsDataURL(blob);
-    });
+    const file = new File(uri);
+    const buffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    const chunkSize = 0x8000;
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
   };
 
   useEffect(() => {
@@ -85,7 +83,10 @@ export default function AssistantScreen() {
 
     setIsLoading(true);
     try {
-      const result = await classifyUserIntent(clean, language);
+      const result = await classifyUserIntent(clean, language, {
+        history: messages.slice(-10).map((m) => ({ role: m.role, text: m.text })),
+        userName: profile?.preferredName,
+      });
       const replyText = result.needsClarification && result.clarificationQuestion
         ? `${result.replyText}\n\n${result.clarificationQuestion}`
         : result.replyText;
@@ -166,13 +167,22 @@ export default function AssistantScreen() {
           return;
         }
         const audioBase64 = await uriToBase64(uri);
-        const voiceResult = await sendVoiceAudioToAI(audioBase64, 'audio/mp4', language);
-        if (!voiceResult) {
+        if (!audioBase64 || audioBase64.length < 100) {
+          setVoiceNotice('Recorded audio was empty. Please hold/speak for at least 1 second and tap again.');
+          return;
+        }
+        const mimeType = uri.toLowerCase().endsWith('.3gp') ? 'audio/3gpp' : 'audio/mp4';
+        const voiceResp = await sendVoiceAudioToAI(audioBase64, mimeType, language);
+        if (!voiceResp.ok) {
+          const isQuota = voiceResp.errorDetail.includes('429');
           setVoiceNotice(
-            'Could not reach the SOPAN AI backend for voice transcription. Start the backend server and set EXPO_PUBLIC_API_URL in .env to your PC IP (or type/tap a sample).'
+            isQuota
+              ? 'Voice audio quota is full on your Gemini API key right now. Tap the microphone on your phone keyboard to speak into the box below, or type a message!'
+              : voiceResp.errorDetail
           );
           return;
         }
+        const voiceResult = voiceResp.data;
 
         const userMsg: ConversationMessage = {
           id: `msg_u_${Date.now()}`,

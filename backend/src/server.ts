@@ -9,6 +9,39 @@ app.use(express.json({ limit: '10mb' }));
 const PORT = Number(process.env.PORT ?? 8787);
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY ?? '';
 const GEMINI_MODEL = process.env.GEMINI_MODEL ?? 'gemini-2.5-flash';
+const FALLBACK_MODELS = [GEMINI_MODEL, 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+
+async function generateWithFallback(
+  ai: GoogleGenAI,
+  contents: Parameters<GoogleGenAI['models']['generateContent']>[0]['contents'],
+  temperature: number
+) {
+  let lastErr: unknown;
+  const tried = new Set<string>();
+  for (const model of FALLBACK_MODELS) {
+    if (tried.has(model)) continue;
+    tried.add(model);
+    try {
+      return await ai.models.generateContent({
+        model,
+        contents,
+        config: {
+          systemInstruction: SYSTEM_INSTRUCTION,
+          responseMimeType: 'application/json',
+          temperature,
+        },
+      });
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      // Retry next model only on 429 quota / 404 model unavailable
+      if (!msg.includes('429') && !msg.includes('RESOURCE_EXHAUSTED') && !msg.includes('404')) {
+        throw err;
+      }
+    }
+  }
+  throw lastErr;
+}
 
 const ALLOWED_OPERATIONS = new Set([
   'classifyIntent',
@@ -37,7 +70,11 @@ function buildPrompt(operation: string, language: string, input: Record<string, 
   return JSON.stringify({
     operation,
     targetLanguage: language,
+    userName: input.userName ?? null,
+    recentConversation: input.recentConversation ?? [],
     input,
+    memoryInstruction:
+      'Use recentConversation to remember what the user already told you (e.g., bill type, provider, document name, or previous question) and continue the conversation naturally.',
     outputRequirements:
       operation === 'classifyIntent'
         ? {
@@ -101,9 +138,9 @@ app.post('/api/ai/voice', async (req: Request, res: Response) => {
       },
     });
 
-    const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: [
+    const response = await generateWithFallback(
+      ai,
+      [
         {
           role: 'user',
           parts: [
@@ -112,19 +149,17 @@ app.post('/api/ai/voice', async (req: Request, res: Response) => {
           ],
         },
       ],
-      config: {
-        systemInstruction: SYSTEM_INSTRUCTION,
-        responseMimeType: 'application/json',
-        temperature: 0.25,
-      },
-    });
+      0.25
+    );
 
     const parsed = JSON.parse(response.text ?? '{}');
     res.json(parsed);
   } catch (err) {
-    res.status(500).json({
-      error: 'Voice AI processing failed',
-      message: err instanceof Error ? err.message : 'Unknown error',
+    const msg = err instanceof Error ? err.message : 'Unknown error';
+    const status = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') ? 429 : 500;
+    res.status(status).json({
+      error: status === 429 ? 'Gemini API quota exceeded for this key' : 'Voice AI processing failed',
+      message: msg,
     });
   }
 });
@@ -150,15 +185,11 @@ app.post('/api/ai/:operation', async (req: Request, res: Response) => {
 
   try {
     const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
-    const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: buildPrompt(operation, language, input),
-      config: {
-        systemInstruction: SYSTEM_INSTRUCTION,
-        responseMimeType: 'application/json',
-        temperature: 0.2,
-      },
-    });
+    const response = await generateWithFallback(
+      ai,
+      buildPrompt(operation, language, input),
+      0.2
+    );
 
     const text = response.text ?? '{}';
     const parsed = JSON.parse(text);

@@ -46,55 +46,91 @@ export interface VoiceAudioAIResult {
   needsClarification: boolean;
 }
 
+export type VoiceAudioResponse =
+  | { ok: true; data: VoiceAudioAIResult }
+  | { ok: false; errorDetail: string };
+
 export async function sendVoiceAudioToAI(
   audioBase64: string,
   mimeType: string,
   language: SupportedLanguage
-): Promise<VoiceAudioAIResult | null> {
-  if (!API_BASE_URL) return null;
+): Promise<VoiceAudioResponse> {
+  if (!API_BASE_URL) {
+    return { ok: false, errorDetail: 'EXPO_PUBLIC_API_URL is empty' };
+  }
 
+  const targetUrl = `${API_BASE_URL}/api/ai/voice`;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 18000);
+  const timer = setTimeout(() => controller.abort(), 20000);
 
   try {
-    const response = await fetch(`${API_BASE_URL}/api/ai/voice`, {
+    const response = await fetch(targetUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ audioBase64, mimeType, language }),
       signal: controller.signal,
     });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      const errText = await response.text().catch(() => '');
+      return {
+        ok: false,
+        errorDetail: `Backend ${targetUrl} returned HTTP ${response.status}: ${errText.slice(0, 140)}`,
+      };
+    }
     const raw = (await response.json()) as Record<string, unknown>;
-    if (typeof raw.replyText !== 'string' || !raw.replyText.trim()) return null;
+    if (typeof raw.replyText !== 'string' || !raw.replyText.trim()) {
+      return { ok: false, errorDetail: `Invalid JSON from ${targetUrl}` };
+    }
 
     return {
-      transcript: typeof raw.transcript === 'string' && raw.transcript.trim() ? raw.transcript.trim() : '(Voice message)',
-      replyText: raw.replyText.trim(),
-      suggestedWorkflowId:
-        typeof raw.suggestedWorkflowId === 'string' && raw.suggestedWorkflowId !== 'null'
-          ? raw.suggestedWorkflowId
-          : undefined,
-      needsClarification: Boolean(raw.needsClarification),
+      ok: true,
+      data: {
+        transcript:
+          typeof raw.transcript === 'string' && raw.transcript.trim()
+            ? raw.transcript.trim()
+            : '(Voice message)',
+        replyText: raw.replyText.trim(),
+        suggestedWorkflowId:
+          typeof raw.suggestedWorkflowId === 'string' && raw.suggestedWorkflowId !== 'null'
+            ? raw.suggestedWorkflowId
+            : undefined,
+        needsClarification: Boolean(raw.needsClarification),
+      },
     };
-  } catch {
-    return null;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unknown network error';
+    return { ok: false, errorDetail: `Failed calling ${targetUrl}: ${msg}` };
   } finally {
     clearTimeout(timer);
   }
 }
 
+export interface ConversationTurn {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
 /**
  * Multilingual intent classification (English, Hindi, Marathi + transliterated phrases).
- * Uses secure server-side Gemini endpoint when available, with deterministic offline fallback.
+ * Includes recent conversation history and user's preferred name for real conversational memory.
  */
 export async function classifyUserIntent(
   utterance: string,
-  language: SupportedLanguage
+  language: SupportedLanguage,
+  options?: {
+    history?: ConversationTurn[];
+    userName?: string;
+  }
 ): Promise<ClassifyIntentResult> {
+  const recentHistory = (options?.history ?? []).slice(-10);
   const remote = await callBackendAI({
     operation: 'classifyIntent',
     language,
-    input: { utterance },
+    input: {
+      utterance,
+      userName: options?.userName || undefined,
+      recentConversation: recentHistory,
+    },
   });
 
   if (remote) {

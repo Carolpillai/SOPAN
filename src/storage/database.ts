@@ -13,7 +13,9 @@ import {
 let dbInstance: SQLiteTypes.SQLiteDatabase | null = null;
 let initPromise: Promise<SQLiteTypes.SQLiteDatabase | null> | null = null;
 
-// In-memory store used on Web or Jest unit tests where native SQLite is unavailable
+// In-memory store (persisted to localStorage on Web) used when native SQLite is unavailable
+const WEB_STORAGE_KEY = 'sopan_web_store_v1';
+
 const inMemoryStore = {
   profile: null as UserProfile | null,
   sessions: [] as TaskSession[],
@@ -24,8 +26,59 @@ const inMemoryStore = {
   researchTrials: [] as ResearchTrialRecord[],
 };
 
+let webHydrated = false;
+function hydrateWebStore(): void {
+  if (webHydrated || Platform.OS !== 'web' || typeof window === 'undefined') return;
+  webHydrated = true;
+  try {
+    const raw = window.localStorage.getItem(WEB_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as {
+      profile?: UserProfile | null;
+      sessions?: TaskSession[];
+      progress?: Array<[string, LearningProgressRecord]>;
+      contacts?: TrustedContact[];
+      safetyEvents?: SafetyEvent[];
+      messages?: ConversationMessage[];
+      researchTrials?: ResearchTrialRecord[];
+    };
+    if (parsed.profile) inMemoryStore.profile = parsed.profile;
+    if (Array.isArray(parsed.sessions)) inMemoryStore.sessions = parsed.sessions;
+    if (Array.isArray(parsed.progress)) inMemoryStore.progress = new Map(parsed.progress);
+    if (Array.isArray(parsed.contacts)) inMemoryStore.contacts = parsed.contacts;
+    if (Array.isArray(parsed.safetyEvents)) inMemoryStore.safetyEvents = parsed.safetyEvents;
+    if (Array.isArray(parsed.messages)) inMemoryStore.messages = parsed.messages;
+    if (Array.isArray(parsed.researchTrials)) inMemoryStore.researchTrials = parsed.researchTrials;
+  } catch {
+    // Ignore corrupted localStorage
+  }
+}
+
+function persistWebStore(): void {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      WEB_STORAGE_KEY,
+      JSON.stringify({
+        profile: inMemoryStore.profile,
+        sessions: inMemoryStore.sessions,
+        progress: Array.from(inMemoryStore.progress.entries()),
+        contacts: inMemoryStore.contacts,
+        safetyEvents: inMemoryStore.safetyEvents,
+        messages: inMemoryStore.messages,
+        researchTrials: inMemoryStore.researchTrials,
+      })
+    );
+  } catch {
+    // Ignore quota errors
+  }
+}
+
 async function getDb(): Promise<SQLiteTypes.SQLiteDatabase | null> {
-  if (Platform.OS === 'web') return null;
+  if (Platform.OS === 'web') {
+    hydrateWebStore();
+    return null;
+  }
   if (dbInstance) return dbInstance;
   if (initPromise) return initPromise;
 
@@ -99,6 +152,7 @@ export async function saveUserProfile(profile: UserProfile): Promise<void> {
   const db = await getDb();
   if (!db) {
     inMemoryStore.profile = profile;
+    persistWebStore();
     return;
   }
   await db.runAsync(
@@ -219,6 +273,7 @@ export async function saveConversationMessage(message: ConversationMessage): Pro
   const db = await getDb();
   if (!db) {
     inMemoryStore.messages.push(message);
+    persistWebStore();
     return;
   }
   await db.runAsync(
@@ -241,6 +296,7 @@ export async function clearConversationHistory(): Promise<void> {
   const db = await getDb();
   if (!db) {
     inMemoryStore.messages = [];
+    persistWebStore();
     return;
   }
   await db.runAsync('DELETE FROM conversation_history');
