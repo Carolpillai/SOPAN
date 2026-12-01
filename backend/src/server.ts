@@ -113,10 +113,18 @@ app.post('/api/ai/voice', async (req: Request, res: Response) => {
     return;
   }
 
-  const { audioBase64, mimeType = 'audio/mp4', language = 'en' } = req.body as {
+  const {
+    audioBase64,
+    mimeType = 'audio/mp4',
+    language = 'en',
+    userName,
+    recentConversation = [],
+  } = req.body as {
     audioBase64?: string;
     mimeType?: string;
     language?: string;
+    userName?: string;
+    recentConversation?: Array<{ role: 'user' | 'assistant'; text: string }>;
   };
 
   if (!audioBase64) {
@@ -129,11 +137,15 @@ app.post('/api/ai/voice', async (req: Request, res: Response) => {
     const prompt = JSON.stringify({
       task: 'Transcribe the user audio, understand what they want on their smartphone, and reply like a warm, caring friend.',
       targetLanguage: language,
+      userName: userName ?? null,
+      recentConversation,
+      memoryInstruction:
+        'CRITICAL: Read recentConversation carefully to remember the ongoing context and what was previously discussed (e.g. if the user says "I cant find it", remember what device information, app, or setting they were looking for earlier). Continue the conversation seamlessly and provide direct, helpful follow-up steps.',
       outputSchema: {
         transcript: 'exact words spoken by the user',
         intent: 'pay_bill|download_document|find_receipt|book_appointment|share_photo|understand_notification|check_scam|general_question|unclear',
         suggestedWorkflowId: 'pay_electricity_bill|download_document|find_payment_receipt|book_appointment|share_photo_safely|understand_notification|null',
-        replyText: 'warm, friendly 1-2 sentence response in targetLanguage',
+        replyText: 'warm, friendly 1-2 sentence response in targetLanguage that directly remembers and builds on prior conversation turns',
         needsClarification: 'boolean',
       },
     });

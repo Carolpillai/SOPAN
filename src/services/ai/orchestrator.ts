@@ -53,7 +53,11 @@ export type VoiceAudioResponse =
 export async function sendVoiceAudioToAI(
   audioBase64: string,
   mimeType: string,
-  language: SupportedLanguage
+  language: SupportedLanguage,
+  options?: {
+    userName?: string;
+    recentConversation?: ConversationTurn[];
+  }
 ): Promise<VoiceAudioResponse> {
   if (!API_BASE_URL) {
     return { ok: false, errorDetail: 'EXPO_PUBLIC_API_URL is empty' };
@@ -67,7 +71,13 @@ export async function sendVoiceAudioToAI(
     const response = await fetch(targetUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ audioBase64, mimeType, language }),
+      body: JSON.stringify({
+        audioBase64,
+        mimeType,
+        language,
+        userName: options?.userName,
+        recentConversation: options?.recentConversation ?? [],
+      }),
       signal: controller.signal,
     });
     if (!response.ok) {

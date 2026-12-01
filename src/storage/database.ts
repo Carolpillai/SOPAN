@@ -1,3 +1,4 @@
+import { requireOptionalNativeModule } from 'expo';
 import type * as SQLiteTypes from 'expo-sqlite';
 import { Platform } from 'react-native';
 import {
@@ -84,7 +85,15 @@ async function getDb(): Promise<SQLiteTypes.SQLiteDatabase | null> {
 
   initPromise = (async () => {
     try {
-      // Lazy-require expo-sqlite so Web never evaluates requireNativeModule('ExpoSQLite')
+      // Check optionally before require('expo-sqlite') because Metro's guardedLoadModule
+      // reports top-level requireNativeModule throws as fatal RedBox errors despite try/catch.
+      if (
+        typeof requireOptionalNativeModule === 'function' &&
+        !requireOptionalNativeModule('ExpoSQLite')
+      ) {
+        return null;
+      }
+      // Lazy-require expo-sqlite so environments without ExpoSQLite never evaluate requireNativeModule('ExpoSQLite')
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const SQLite = require('expo-sqlite') as typeof SQLiteTypes;
       const db = await SQLite.openDatabaseAsync('sopan.db');

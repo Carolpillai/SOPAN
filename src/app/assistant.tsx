@@ -172,7 +172,14 @@ export default function AssistantScreen() {
           return;
         }
         const mimeType = uri.toLowerCase().endsWith('.3gp') ? 'audio/3gpp' : 'audio/mp4';
-        const voiceResp = await sendVoiceAudioToAI(audioBase64, mimeType, language);
+        const recentConversation = messages.slice(-8).map((m) => ({
+          role: m.role,
+          text: m.text,
+        }));
+        const voiceResp = await sendVoiceAudioToAI(audioBase64, mimeType, language, {
+          userName: profile?.preferredName,
+          recentConversation,
+        });
         if (!voiceResp.ok) {
           const isQuota = voiceResp.errorDetail.includes('429');
           setVoiceNotice(

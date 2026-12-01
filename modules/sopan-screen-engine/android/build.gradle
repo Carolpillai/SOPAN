@@ -1,15 +1,16 @@
 apply plugin: 'com.android.library'
+apply plugin: 'expo-module-gradle-plugin'
 
 group = 'expo.modules.sopanscreenengine'
 version = '1.0.0'
 
 android {
   namespace "expo.modules.sopanscreenengine"
-  compileSdkVersion 35
+  compileSdkVersion 37
 
   defaultConfig {
     minSdkVersion 24
-    targetSdkVersion 35
+    targetSdkVersion 36
   }
 
   compileOptions {
