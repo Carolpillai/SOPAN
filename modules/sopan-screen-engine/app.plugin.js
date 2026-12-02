@@ -21,7 +21,7 @@ module.exports = function withSopanScreenEngine(config) {
           'android:name': serviceName,
           'android:label': 'SOPAN Screen Guidance',
           'android:permission': 'android.permission.BIND_ACCESSIBILITY_SERVICE',
-          'android:exported': 'false',
+          'android:exported': 'true',
         },
         'intent-filter': [
           {

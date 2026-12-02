@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { AppState, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
@@ -35,6 +35,11 @@ export default function ScreenUnderstandingScreen() {
 
   useEffect(() => {
     void refreshStatus();
+    const appSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void refreshStatus();
+      }
+    });
     const sub = SopanScreenEngine.addScreenStateListener(async (nextSnap) => {
       setSnapshot(nextSnap);
       const ai = await interpretScreenWithAI(nextSnap, language);
@@ -47,6 +52,7 @@ export default function ScreenUnderstandingScreen() {
       }
     });
     return () => {
+      appSub.remove();
       sub.remove();
     };
   }, [language]);
@@ -107,6 +113,7 @@ export default function ScreenUnderstandingScreen() {
     <SopanScreenContainer
       title={t.screenUnderstanding.title}
       subtitle={t.screenUnderstanding.subtitle}
+      speakText={t.screenUnderstanding.subtitle}
     >
       {/* Safety Guarantee Card */}
       <SopanCard tone="safe">

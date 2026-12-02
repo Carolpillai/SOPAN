@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -8,7 +8,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import {
   RecordingPresets,
@@ -32,6 +32,7 @@ import { SopanButton } from '@/components/ui/SopanButton';
 import { MIN_TOUCH_TARGET, SOPAN_COLORS, SOPAN_RADII, SOPAN_SPACING } from '@/theme/tokens';
 
 export default function AssistantScreen() {
+  const { autovoice } = useLocalSearchParams<{ autovoice?: string }>();
   const { t, language, profile, scaledFont } = useSopan();
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [inputText, setInputText] = useState('');
@@ -39,6 +40,7 @@ export default function AssistantScreen() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const didAutoVoiceRef = useRef(false);
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
 
   const uriToBase64 = async (uri: string): Promise<string> => {
@@ -242,6 +244,16 @@ export default function AssistantScreen() {
     setIsListening(true);
   };
 
+  useEffect(() => {
+    if (autovoice !== '1' || didAutoVoiceRef.current) return;
+    didAutoVoiceRef.current = true;
+    const timer = setTimeout(() => {
+      void handleVoiceTap();
+    }, 300);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autovoice]);
+
   const samples = [
     t.assistant.samplePrompt1,
     t.assistant.samplePrompt2,
@@ -252,6 +264,8 @@ export default function AssistantScreen() {
     <SopanScreenContainer
       title={t.assistant.title}
       subtitle={t.assistant.subtitle}
+      speakText={autovoice === '1' ? undefined : t.assistant.subtitle}
+      autoSpeak={autovoice !== '1'}
       scrollable={false}
     >
       {/* Quick Voice & Sample Prompts */}
