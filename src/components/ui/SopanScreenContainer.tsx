@@ -62,7 +62,7 @@ export function SopanScreenContainer({
   };
 
   const body = (
-    <View style={styles.contentInner}>
+    <View style={[styles.contentInner, !scrollable && styles.contentInnerFill]}>
       {subtitle ? (
         <Text
           style={[
@@ -182,6 +182,9 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: SOPAN_COLORS.border,
     gap: 10,
+    width: '100%',
+    maxWidth: 900,
+    alignSelf: 'center',
   },
   backBtn: {
     minWidth: MIN_TOUCH_TARGET,
@@ -219,9 +222,15 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: SOPAN_SPACING.md,
     paddingBottom: SOPAN_SPACING.xxl,
+    width: '100%',
+    maxWidth: 900,
+    alignSelf: 'center',
   },
   contentInner: {
     gap: SOPAN_SPACING.md,
+  },
+  contentInnerFill: {
+    flex: 1,
   },
   subtitle: {
     marginBottom: 2,

@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { SupportedLanguage } from '@/i18n';
 import {
   AIRequestPayload,
@@ -12,31 +13,47 @@ import {
 import { ScreenStateSnapshot } from '@/services/workflow/types';
 
 const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, '') ?? '';
-const REQUEST_TIMEOUT_MS = 9000;
+const REQUEST_TIMEOUT_MS = 6500;
 
-async function callBackendAI(payload: AIRequestPayload): Promise<unknown | null> {
-  if (!API_BASE_URL) return null;
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-  try {
-    const response = await fetch(`${API_BASE_URL}/api/ai/${payload.operation}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        language: payload.language,
-        input: payload.input,
-      }),
-      signal: controller.signal,
-    });
-    if (!response.ok) return null;
-    return await response.json();
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
+function getCandidateBaseUrls(): string[] {
+  const urls: string[] = [];
+  if (API_BASE_URL) urls.push(API_BASE_URL);
+  if (Platform.OS === 'web' && !urls.includes('http://localhost:8787')) {
+    urls.push('http://localhost:8787');
   }
+  return urls;
+}
+
+async function callBackendAI(
+  payload: AIRequestPayload,
+  timeoutMs = REQUEST_TIMEOUT_MS
+): Promise<unknown | null> {
+  const urls = getCandidateBaseUrls();
+  if (urls.length === 0) return null;
+
+  for (const baseUrl of urls) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(`${baseUrl}/api/ai/${payload.operation}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          language: payload.language,
+          input: payload.input,
+        }),
+        signal: controller.signal,
+      });
+      if (response.ok) {
+        return await response.json();
+      }
+    } catch {
+      // Try next candidate URL
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return null;
 }
 
 export interface VoiceAudioAIResult {
@@ -50,6 +67,12 @@ export type VoiceAudioResponse =
   | { ok: true; data: VoiceAudioAIResult }
   | { ok: false; errorDetail: string };
 
+export interface ScreenContextSummary {
+  screenTitle: string;
+  visibleText: string[];
+  detectedButtons: string[];
+}
+
 export async function sendVoiceAudioToAI(
   audioBase64: string,
   mimeType: string,
@@ -57,62 +80,69 @@ export async function sendVoiceAudioToAI(
   options?: {
     userName?: string;
     recentConversation?: ConversationTurn[];
+    screenContext?: ScreenContextSummary | null;
   }
 ): Promise<VoiceAudioResponse> {
-  if (!API_BASE_URL) {
+  const urls = getCandidateBaseUrls();
+  if (urls.length === 0) {
     return { ok: false, errorDetail: 'EXPO_PUBLIC_API_URL is empty' };
   }
 
-  const targetUrl = `${API_BASE_URL}/api/ai/voice`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000);
+  let lastError = 'Unknown network error';
+  for (const baseUrl of urls) {
+    const targetUrl = `${baseUrl}/api/ai/voice`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
 
-  try {
-    const response = await fetch(targetUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        audioBase64,
-        mimeType,
-        language,
-        userName: options?.userName,
-        recentConversation: options?.recentConversation ?? [],
-      }),
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      const errText = await response.text().catch(() => '');
+    try {
+      const response = await fetch(targetUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          audioBase64,
+          mimeType,
+          language,
+          userName: options?.userName,
+          recentConversation: options?.recentConversation ?? [],
+          screenContext: options?.screenContext ?? null,
+        }),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        lastError = `Backend ${targetUrl} returned HTTP ${response.status}: ${errText.slice(0, 140)}`;
+        continue;
+      }
+      const raw = (await response.json()) as Record<string, unknown>;
+      if (typeof raw.replyText !== 'string' || !raw.replyText.trim()) {
+        lastError = `Invalid JSON from ${targetUrl}`;
+        continue;
+      }
+
       return {
-        ok: false,
-        errorDetail: `Backend ${targetUrl} returned HTTP ${response.status}: ${errText.slice(0, 140)}`,
+        ok: true,
+        data: {
+          transcript:
+            typeof raw.transcript === 'string' && raw.transcript.trim()
+              ? raw.transcript.trim()
+              : '(Voice message)',
+          replyText: raw.replyText.trim(),
+          suggestedWorkflowId:
+            typeof raw.suggestedWorkflowId === 'string' && raw.suggestedWorkflowId !== 'null'
+              ? raw.suggestedWorkflowId
+              : undefined,
+          needsClarification: Boolean(raw.needsClarification),
+        },
       };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unknown network error';
+      lastError = `Failed calling ${targetUrl}: ${msg}`;
+    } finally {
+      clearTimeout(timer);
     }
-    const raw = (await response.json()) as Record<string, unknown>;
-    if (typeof raw.replyText !== 'string' || !raw.replyText.trim()) {
-      return { ok: false, errorDetail: `Invalid JSON from ${targetUrl}` };
-    }
-
-    return {
-      ok: true,
-      data: {
-        transcript:
-          typeof raw.transcript === 'string' && raw.transcript.trim()
-            ? raw.transcript.trim()
-            : '(Voice message)',
-        replyText: raw.replyText.trim(),
-        suggestedWorkflowId:
-          typeof raw.suggestedWorkflowId === 'string' && raw.suggestedWorkflowId !== 'null'
-            ? raw.suggestedWorkflowId
-            : undefined,
-        needsClarification: Boolean(raw.needsClarification),
-      },
-    };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Unknown network error';
-    return { ok: false, errorDetail: `Failed calling ${targetUrl}: ${msg}` };
-  } finally {
-    clearTimeout(timer);
   }
+
+  return { ok: false, errorDetail: lastError };
 }
 
 export interface ConversationTurn {
@@ -130,6 +160,7 @@ export async function classifyUserIntent(
   options?: {
     history?: ConversationTurn[];
     userName?: string;
+    screenContext?: ScreenContextSummary | null;
   }
 ): Promise<ClassifyIntentResult> {
   const recentHistory = (options?.history ?? []).slice(-10);
@@ -140,6 +171,7 @@ export async function classifyUserIntent(
       utterance,
       userName: options?.userName || undefined,
       recentConversation: recentHistory,
+      screenContext: options?.screenContext ?? undefined,
     },
   });
 
@@ -334,9 +366,49 @@ export async function explainStepSimply(
   };
 }
 
+const GOAL_STOP_WORDS = new Set([
+  'i', 'want', 'to', 'find', 'my', 'the', 'a', 'an', 'app', 'open', 'please', 'help',
+  'me', 'for', 'on', 'in', 'go', 'see', 'where', 'is', 'need', 'click', 'tap',
+]);
+
+function extractGoalKeywords(goal?: string | null): string[] {
+  if (!goal) return [];
+  return goal
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0900-\u097f\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2 && !GOAL_STOP_WORDS.has(w));
+}
+
+function findGoalMatches(items: string[], keywords: string[]): string[] {
+  if (keywords.length === 0) return [];
+  const scored: Array<{ item: string; score: number }> = [];
+  const seen = new Set<string>();
+  for (const raw of items) {
+    const clean = raw.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    const norm = clean.toLowerCase().replace(/\s+/g, '');
+    let score = 0;
+    for (const kw of keywords) {
+      if (norm.includes(kw) || (kw.length >= 4 && norm.includes(kw.slice(0, 4)))) {
+        score += 1;
+      }
+    }
+    if (score > 0) scored.push({ item: clean, score });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  return scored.map((s) => s.item);
+}
+
 export async function interpretScreenWithAI(
   snapshot: ScreenStateSnapshot,
-  language: SupportedLanguage
+  language: SupportedLanguage,
+  options?: {
+    userGoal?: string | null;
+    previousExpectedAction?: string | null;
+    previousScreenTitle?: string | null;
+  }
 ): Promise<InterpretScreenResult> {
   if (snapshot.isSensitiveScreen) {
     return {
@@ -352,34 +424,107 @@ export async function interpretScreenWithAI(
           : language === 'mr'
             ? 'स्वतः सुरक्षितपणे पूर्ण करा आणि कधीही OTP/PIN शेअर करू नका.'
             : 'Complete this sensitive screen privately and never share your OTP or PIN.',
+      stepStatus: 'neutral',
       confidence: 1.0,
       needsClarification: false,
       isFallback: true,
     };
   }
 
-  const remote = await callBackendAI({
-    operation: 'interpretScreenState',
-    language,
-    input: {
-      screenTitle: snapshot.screenTitle,
-      detectedButtons: snapshot.detectedButtons.slice(0, 8),
-      workflowState: snapshot.workflowState,
-      confidence: snapshot.confidence,
+  const keywords = extractGoalKeywords(options?.userGoal);
+  const allLabels = [
+    ...snapshot.interactiveElements,
+    ...snapshot.detectedButtons,
+    ...snapshot.visibleText,
+  ];
+  const goalMatches = findGoalMatches(allLabels, keywords).slice(0, 8);
+
+  const visiblePriority = Array.from(
+    new Set([...goalMatches, ...snapshot.visibleText])
+  ).slice(0, 50);
+  const interactivePriority = Array.from(
+    new Set([...goalMatches, ...snapshot.interactiveElements])
+  ).slice(0, 40);
+
+  const remote = await callBackendAI(
+    {
+      operation: 'interpretScreenState',
+      language,
+      input: {
+        userGoal: options?.userGoal || null,
+        goalMatches,
+        previousExpectedAction: options?.previousExpectedAction || null,
+        previousScreenTitle: options?.previousScreenTitle || null,
+        packageName: snapshot.packageName,
+        screenTitle: snapshot.screenTitle,
+        visibleText: visiblePriority,
+        interactiveElements: interactivePriority,
+        detectedButtons: snapshot.detectedButtons.slice(0, 20),
+        inputFields: snapshot.inputFields.slice(0, 8),
+        workflowState: snapshot.workflowState,
+        confidence: snapshot.confidence,
+      },
     },
-  });
+    4500
+  );
 
   if (remote && typeof remote === 'object') {
     const obj = remote as Record<string, unknown>;
     if (typeof obj.summary === 'string' && typeof obj.suggestedNextAction === 'string') {
+      const rawStatus = obj.stepStatus;
+      const stepStatus =
+        rawStatus === 'on_track' ||
+        rawStatus === 'wrong_step' ||
+        rawStatus === 'completed' ||
+        rawStatus === 'neutral'
+          ? rawStatus
+          : 'neutral';
+      const feedback =
+        typeof obj.feedback === 'string' && obj.feedback.trim() ? obj.feedback.trim() : undefined;
+      const targetLabel =
+        typeof obj.targetLabel === 'string' && obj.targetLabel.trim()
+          ? obj.targetLabel.trim()
+          : goalMatches[0];
       return {
         summary: obj.summary,
         suggestedNextAction: obj.suggestedNextAction,
+        stepStatus,
+        feedback,
+        targetLabel,
         confidence: snapshot.confidence,
         needsClarification: snapshot.confidence < 0.7,
         isFallback: false,
       };
     }
+  }
+
+  if (goalMatches.length > 0) {
+    const match = goalMatches[0];
+    return {
+      summary:
+        language === 'hi'
+          ? `"${match}" आपकी स्क्रीन पर दिख रहा है।`
+          : language === 'mr'
+            ? `"${match}" तुमच्या स्क्रीनवर दिसत आहे.`
+            : `"${match}" is right there on your screen.`,
+      suggestedNextAction:
+        language === 'hi'
+          ? `खोलने के लिए "${match}" दबाएं।`
+          : language === 'mr'
+            ? `उघडण्यासाठी "${match}" वर दाबा.`
+            : `Tap "${match}" to open it.`,
+      stepStatus: 'on_track',
+      feedback:
+        language === 'hi'
+          ? 'मिल गया!'
+          : language === 'mr'
+            ? 'सापडले!'
+            : 'Found it!',
+      targetLabel: match,
+      confidence: snapshot.confidence,
+      needsClarification: false,
+      isFallback: true,
+    };
   }
 
   const firstButton = snapshot.detectedButtons[0];
@@ -401,8 +546,78 @@ export async function interpretScreenWithAI(
         : language === 'mr'
           ? 'स्क्रीनवरील मुख्य बटण पहा किंवा मार्गदर्शन सुरू करा.'
           : 'Look for the main action button or start a guided lesson.',
+    stepStatus: 'neutral',
+    targetLabel: firstButton,
     confidence: snapshot.confidence,
     needsClarification: snapshot.confidence < 0.7,
     isFallback: true,
   };
+}
+
+export async function interpretScreenImageWithAI(
+  imageBase64: string,
+  mimeType: string,
+  language: SupportedLanguage,
+  options?: {
+    userGoal?: string | null;
+    previousExpectedAction?: string | null;
+  }
+): Promise<(InterpretScreenResult & { isSensitiveScreen?: boolean; screenTitle?: string }) | null> {
+  const urls = getCandidateBaseUrls();
+  for (const baseUrl of urls) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    try {
+      const response = await fetch(`${baseUrl}/api/ai/interpretScreenImage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64,
+          mimeType,
+          language,
+          userGoal: options?.userGoal || null,
+          previousExpectedAction: options?.previousExpectedAction || null,
+        }),
+        signal: controller.signal,
+      });
+      if (!response.ok) continue;
+      const obj = (await response.json()) as Record<string, unknown>;
+      if (typeof obj.summary === 'string' && typeof obj.suggestedNextAction === 'string') {
+        const rawStatus = obj.stepStatus;
+        const stepStatus =
+          rawStatus === 'on_track' ||
+          rawStatus === 'wrong_step' ||
+          rawStatus === 'completed' ||
+          rawStatus === 'neutral'
+            ? rawStatus
+            : 'neutral';
+        return {
+          summary: obj.summary,
+          suggestedNextAction: obj.suggestedNextAction,
+          stepStatus,
+          feedback:
+            typeof obj.feedback === 'string' && obj.feedback.trim()
+              ? obj.feedback.trim()
+              : undefined,
+          targetLabel:
+            typeof obj.targetLabel === 'string' && obj.targetLabel.trim()
+              ? obj.targetLabel.trim()
+              : undefined,
+          isSensitiveScreen: Boolean(obj.isSensitiveScreen),
+          screenTitle:
+            typeof obj.screenTitle === 'string' && obj.screenTitle.trim()
+              ? obj.screenTitle.trim()
+              : undefined,
+          confidence: 0.9,
+          needsClarification: false,
+          isFallback: false,
+        };
+      }
+    } catch {
+      // Try next URL
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return null;
 }

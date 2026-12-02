@@ -50,3 +50,10 @@ export function interpolate(template: string, params?: Record<string, string | n
     return value !== undefined ? String(value) : `{{${key}}}`;
   });
 }
+
+export function pickLang<T>(
+  language: SupportedLanguage,
+  values: Record<SupportedLanguage, T>
+): T {
+  return values[language] ?? values.en;
+}

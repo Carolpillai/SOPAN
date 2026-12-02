@@ -36,9 +36,14 @@ export interface ExplainInstructionResult {
   isFallback: boolean;
 }
 
+export type ScreenStepStatus = 'on_track' | 'wrong_step' | 'completed' | 'neutral';
+
 export interface InterpretScreenResult {
   summary: string;
   suggestedNextAction: string;
+  stepStatus?: ScreenStepStatus;
+  feedback?: string;
+  targetLabel?: string;
   confidence: number;
   needsClarification: boolean;
   isFallback: boolean;
