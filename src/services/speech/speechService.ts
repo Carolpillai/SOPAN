@@ -49,6 +49,7 @@ class SopanSpeechService {
   private androidUtteranceId = 1;
   private androidCallbacks = new Map<string, SpeakOptions>();
   private androidListenersAttached = false;
+  private speakToken = 0;
 
   private ensureAndroidListeners(nativeSpeech: NativeExpoSpeech): void {
     if (this.androidListenersAttached || !nativeSpeech.addListener) return;
@@ -103,9 +104,12 @@ class SopanSpeechService {
     if (!text.trim()) return;
     this.lastSpokenText = text;
     this.lastOptions = options;
+    const token = ++this.speakToken;
 
     try {
-      await this.stop();
+      await this.stopInternal(false);
+      if (token !== this.speakToken) return;
+
       const meta = getLanguageMetadata(options.language);
 
       // Call native ExpoSpeech directly on Android so promise rejections are caught
@@ -117,6 +121,7 @@ class SopanSpeechService {
             : null;
         if (nativeSpeech) {
           this.ensureAndroidListeners(nativeSpeech);
+          if (token !== this.speakToken) return;
           const id = String(this.androidUtteranceId++);
           this.androidCallbacks.set(id, options);
           this.speaking = true;
@@ -137,6 +142,7 @@ class SopanSpeechService {
       }
 
       const voiceId = await this.pickFriendlyVoice(meta.speechLocale);
+      if (token !== this.speakToken) return;
       this.speaking = true;
       options.onStart?.();
 
@@ -174,8 +180,21 @@ class SopanSpeechService {
     await this.speak(this.lastSpokenText, this.lastOptions);
   }
 
-  public async stop(): Promise<void> {
+  private async stopInternal(bumpToken: boolean): Promise<void> {
+    if (bumpToken) {
+      this.speakToken++;
+    }
     try {
+      if (Platform.OS === 'android') {
+        const nativeSpeech =
+          typeof requireOptionalNativeModule === 'function'
+            ? requireOptionalNativeModule<NativeExpoSpeech>('ExpoSpeech')
+            : null;
+        if (nativeSpeech) {
+          await nativeSpeech.stop().catch(() => {});
+          return;
+        }
+      }
       const active = await Speech.isSpeakingAsync();
       if (active || this.speaking) {
         await Speech.stop();
@@ -185,6 +204,10 @@ class SopanSpeechService {
     } finally {
       this.speaking = false;
     }
+  }
+
+  public async stop(): Promise<void> {
+    await this.stopInternal(true);
   }
 
   public isCurrentlySpeaking(): boolean {

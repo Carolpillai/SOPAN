@@ -111,7 +111,15 @@ class SopanAccessibilityService : AccessibilityService() {
   fun captureActiveWindowSnapshot(overridePkg: String? = null): Map<String, Any?>? {
     val root = rootInActiveWindow ?: return null
     val pkg = overridePkg ?: root.packageName?.toString() ?: return null.also { root.recycle() }
-    if (pkg == applicationContext.packageName) {
+    val pkgLower = pkg.lowercase()
+    if (
+      pkg == applicationContext.packageName ||
+      pkgLower.contains("inputmethod") ||
+      pkgLower.contains("honeyboard") ||
+      pkgLower.contains("swiftkey") ||
+      pkgLower.contains("gboard") ||
+      pkgLower.contains("latinime")
+    ) {
       root.recycle()
       return null
     }
@@ -434,12 +442,18 @@ class SopanAccessibilityService : AccessibilityService() {
   }
 
   private fun findMatchingBounds(targetLabel: String?): Rect? {
-    val clean = targetLabel?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+    val clean = targetLabel?.trim()?.lowercase()?.takeIf { it.length >= 2 } ?: return null
     latestBoundsMap[clean]?.let { return it }
     val normalizedTarget = clean.replace(" ", "")
     for ((label, rect) in latestBoundsMap) {
+      if (label.length < 3) continue
       val normalizedLabel = label.replace(" ", "")
-      if (label.contains(clean) || clean.contains(label) || normalizedLabel.contains(normalizedTarget)) {
+      if (
+        label.contains(clean) ||
+        clean.contains(label) ||
+        normalizedLabel.contains(normalizedTarget) ||
+        normalizedTarget.contains(normalizedLabel)
+      ) {
         return rect
       }
     }

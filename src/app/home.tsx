@@ -285,6 +285,7 @@ export default function HomeDashboardScreen() {
       } catch {
         setNotice(t.assistant.errorMessage);
       } finally {
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
         setIsLoading(false);
       }
       return;

@@ -83,7 +83,7 @@ function buildPrompt(operation: string, language: string, input: Record<string, 
     input,
     memoryInstruction:
       operation === 'interpretScreenState'
-        ? 'CRITICAL: First inspect visibleText, interactiveElements, detectedButtons, and goalMatches carefully (including partial or camelCase matches like GuitarTuna for guitar tuner). If ANY matching app/button IS on screen right now, set stepStatus="on_track", put that exact matching string in targetLabel, and tell the user to tap it immediately — NEVER say swipe or not found when a match is present. Set stepStatus="wrong_step" only if the user clearly opened an unrelated screen, "completed" if userGoal appears finished, or "neutral" if no userGoal.'
+        ? 'CRITICAL: First inspect visibleText, interactiveElements, detectedButtons, and goalMatches carefully (including partial or camelCase matches like GuitarTuna for guitar tuner). If ANY matching app/button IS on screen right now, set stepStatus="on_track", put that exact matching string in targetLabel, and tell the user to tap it immediately — NEVER say swipe or not found when a match is present. Also NEVER speak raw Android view IDs like "SearchButton" — speak natural friendly words like "the Search bar". Set stepStatus="wrong_step" only if the user clearly opened an unrelated screen, "completed" if userGoal appears finished, or "neutral" if no userGoal.'
         : 'Use recentConversation to remember what the user already told you (e.g., bill type, provider, document name, or previous question) and continue the conversation naturally.',
     outputRequirements:
       operation === 'classifyIntent'

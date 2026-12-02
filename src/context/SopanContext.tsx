@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
+import { setAudioModeAsync } from 'expo-audio';
 import { getLocales } from 'expo-localization';
 import { getDictionary, pickLang, SupportedLanguage, TranslationDictionary } from '@/i18n';
 import {
@@ -57,7 +58,17 @@ function createDefaultProfile(userId: string): UserProfile {
 
 function isIgnoredOwnOrDevScreen(snap: ScreenStateSnapshot): boolean {
   if (snap.source !== 'accessibility') return false;
-  if (snap.packageName === 'com.sopan.companion') return true;
+  const pkg = snap.packageName.toLowerCase();
+  if (pkg === 'com.sopan.companion') return true;
+  if (
+    pkg.includes('inputmethod') ||
+    pkg.includes('honeyboard') ||
+    pkg.includes('swiftkey') ||
+    pkg.includes('gboard') ||
+    pkg.includes('latinime')
+  ) {
+    return true;
+  }
   if (snap.screenTitle.trim().toLowerCase() === 'tools') return true;
   return snap.detectedButtons.some((btn) =>
     [
@@ -141,6 +152,10 @@ export function SopanProvider({ children }: { children: React.ReactNode }) {
   const previousGuidanceRef = useRef<{ expectedAction: string; screenTitle: string } | null>(null);
   const lastSignatureRef = useRef<string>('');
   const latestRequestIdRef = useRef<number>(0);
+  const isAnalyzingRef = useRef<boolean>(false);
+  const pendingSnapRef = useRef<ScreenStateSnapshot | null>(null);
+  const lastSpokenLineRef = useRef<string>('');
+  const lastSpokenAtRef = useRef<number>(0);
 
   const setScreenGoal = useCallback((goal: string | null) => {
     const cleaned = goal?.trim() || null;
@@ -211,58 +226,93 @@ export function SopanProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    if (isAnalyzingRef.current) {
+      pendingSnapRef.current = nextSnap;
+      return;
+    }
+
+    isAnalyzingRef.current = true;
     lastSignatureRef.current = signature;
     const reqId = ++latestRequestIdRef.current;
 
-    // Immediately update visible snapshot and clear stale interpretation so old screen text never mismatches
+    // Immediately update visible snapshot, clear stale interpretation & old highlight box
     setLatestScreenSnapshot(nextSnap);
     setLatestScreenInterpretation(null);
 
     const activeProfile = profileRef.current;
     const activeLang: SupportedLanguage = activeProfile?.language ?? 'en';
-    const ai = await interpretScreenWithAI(nextSnap, activeLang, {
-      userGoal: screenGoalRef.current,
-      previousExpectedAction: previousGuidanceRef.current?.expectedAction ?? null,
-      previousScreenTitle: previousGuidanceRef.current?.screenTitle ?? null,
-    });
 
-    // Ignore stale response if screen already changed again
-    if (reqId !== latestRequestIdRef.current) {
-      return;
-    }
-
-    previousGuidanceRef.current = {
-      expectedAction: ai.suggestedNextAction,
-      screenTitle: nextSnap.screenTitle,
-    };
-
-    setLatestScreenInterpretation({
-      summary: ai.summary,
-      suggestedNextAction: ai.suggestedNextAction,
-      stepStatus: ai.stepStatus,
-      feedback: ai.feedback,
-      targetLabel: ai.targetLabel,
-    });
-
-    const overlayText = ai.feedback
-      ? `${ai.feedback} ${ai.suggestedNextAction}`
-      : ai.suggestedNextAction;
     void SopanScreenEngine.updateOverlayGuide(
-      overlayText,
-      ai.stepStatus ?? 'neutral',
-      ai.targetLabel ?? null,
+      pickLang(activeLang, {
+        en: 'Reading screen…',
+        hi: 'स्क्रीन देख रहे हैं…',
+        mr: 'स्क्रीन पाहत आहे…',
+      }),
+      'neutral',
+      null,
       screenGoalRef.current
     );
 
-    const voiceEnabled = activeProfile?.accessibility.voiceOutputEnabled ?? true;
-    if (voiceEnabled) {
-      const spokenLine = ai.feedback
-        ? `${ai.feedback} ${ai.suggestedNextAction}`
-        : `${ai.summary} ${ai.suggestedNextAction}`;
-      void speechService.speak(spokenLine, {
-        language: activeLang,
-        rate: activeProfile?.accessibility.speechRate ?? 0.9,
+    try {
+      const ai = await interpretScreenWithAI(nextSnap, activeLang, {
+        userGoal: screenGoalRef.current,
+        previousExpectedAction: previousGuidanceRef.current?.expectedAction ?? null,
+        previousScreenTitle: previousGuidanceRef.current?.screenTitle ?? null,
       });
+
+      // Ignore stale response if screen already changed again or guidance stopped
+      if (reqId !== latestRequestIdRef.current) {
+        return;
+      }
+
+      previousGuidanceRef.current = {
+        expectedAction: ai.suggestedNextAction,
+        screenTitle: nextSnap.screenTitle,
+      };
+
+      setLatestScreenInterpretation({
+        summary: ai.summary,
+        suggestedNextAction: ai.suggestedNextAction,
+        stepStatus: ai.stepStatus,
+        feedback: ai.feedback,
+        targetLabel: ai.targetLabel,
+      });
+
+      const overlayText = ai.feedback
+        ? `${ai.feedback} ${ai.suggestedNextAction}`
+        : ai.suggestedNextAction;
+      void SopanScreenEngine.updateOverlayGuide(
+        overlayText,
+        ai.stepStatus ?? 'neutral',
+        ai.targetLabel ?? null,
+        screenGoalRef.current
+      );
+
+      const voiceEnabled = activeProfile?.accessibility.voiceOutputEnabled ?? true;
+      if (voiceEnabled) {
+        const spokenLine = ai.feedback
+          ? `${ai.feedback} ${ai.suggestedNextAction}`
+          : `${ai.summary} ${ai.suggestedNextAction}`;
+        const now = Date.now();
+        if (
+          spokenLine.trim() &&
+          (spokenLine !== lastSpokenLineRef.current || now - lastSpokenAtRef.current > 5000)
+        ) {
+          lastSpokenLineRef.current = spokenLine;
+          lastSpokenAtRef.current = now;
+          void speechService.speak(spokenLine, {
+            language: activeLang,
+            rate: activeProfile?.accessibility.speechRate ?? 0.9,
+          });
+        }
+      }
+    } finally {
+      isAnalyzingRef.current = false;
+      const queued = pendingSnapRef.current;
+      if (queued) {
+        pendingSnapRef.current = null;
+        void processScreenSnapshot(queued);
+      }
     }
   }, []);
 
@@ -347,13 +397,11 @@ export function SopanProvider({ children }: { children: React.ReactNode }) {
       };
     }
 
-    let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    // Dispatch immediately on native Accessibility events without setTimeout
+    // because Android pauses JS Choreographer timers while SOPAN is in the background.
     const sub = SopanScreenEngine.addScreenStateListener((nextSnap) => {
       if (isIgnoredOwnOrDevScreen(nextSnap)) return;
-      if (settleTimer) clearTimeout(settleTimer);
-      settleTimer = setTimeout(() => {
-        void processScreenSnapshot(nextSnap);
-      }, 150);
+      void processScreenSnapshot(nextSnap);
     });
 
     const stopSub = SopanScreenEngine.addGuidanceStoppedListener(() => {
@@ -361,6 +409,8 @@ export function SopanProvider({ children }: { children: React.ReactNode }) {
       screenGoalRef.current = null;
       setScreenGoalState(null);
       previousGuidanceRef.current = null;
+      pendingSnapRef.current = null;
+      isAnalyzingRef.current = false;
       setLatestScreenInterpretation(null);
       setLatestScreenSnapshot(null);
       lastSignatureRef.current = '';
@@ -375,13 +425,11 @@ export function SopanProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    void pollNow();
     const interval = setInterval(() => {
       void pollNow();
     }, 2000);
 
     return () => {
-      if (settleTimer) clearTimeout(settleTimer);
       clearInterval(interval);
       sub.remove();
       stopSub.remove();
@@ -426,11 +474,15 @@ export function SopanProvider({ children }: { children: React.ReactNode }) {
     async (initialGoal?: string): Promise<boolean> => {
       const cleanedGoal = initialGoal?.trim() || null;
       lastSignatureRef.current = '';
+      lastSpokenLineRef.current = '';
+      lastSpokenAtRef.current = 0;
       previousGuidanceRef.current = null;
       screenGoalRef.current = cleanedGoal;
       setScreenGoalState(cleanedGoal);
 
-      if (Platform.OS === 'web') {
+      if (Platform.OS !== 'web') {
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+      } else {
         const started = await webScreenShare.start(() => {
           void stopScreenGuidance();
         });
