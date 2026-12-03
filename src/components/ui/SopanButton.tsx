@@ -69,7 +69,7 @@ export function SopanButton({
     >
       <View style={styles.row}>
         {icon ? (
-          <Ionicons name={icon} size={22} color={palette.text} style={styles.icon} />
+          <Ionicons name={icon} size={22} color={palette.text} />
         ) : null}
         <Text
           style={[
@@ -139,12 +139,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  icon: {
-    marginRight: 10,
+    gap: 10,
   },
   label: {
     fontWeight: '700',
     textAlign: 'center',
+    flexShrink: 1,
   },
 });

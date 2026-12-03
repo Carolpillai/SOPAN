@@ -16,8 +16,15 @@ interface NativeSopanModule {
   requestAccessibilityPermission(): Promise<boolean>;
   startGuidance(): Promise<boolean>;
   stopGuidance(): Promise<boolean>;
+  updateOverlayGuide?: (
+    message: string,
+    stepStatus: string,
+    targetLabel: string | null,
+    goal: string | null
+  ) => Promise<boolean>;
+  hideOverlayGuide?: () => Promise<boolean>;
   getCurrentScreenState(): Promise<ScreenStateSnapshot | null>;
-  addListener?: (eventName: string, cb: (event: ScreenStateSnapshot) => void) => { remove: () => void };
+  addListener?: (eventName: string, cb: (event: any) => void) => { remove: () => void };
 }
 
 const SENSITIVE_BANKING_PACKAGES = [
@@ -96,10 +103,47 @@ export const SopanScreenEngine = {
 
   async stopGuidance(): Promise<boolean> {
     if (nativeModule) {
+      if (typeof nativeModule.hideOverlayGuide === 'function') {
+        try {
+          await nativeModule.hideOverlayGuide();
+        } catch {
+          // Ignore overlay hide failure
+        }
+      }
       return await nativeModule.stopGuidance();
     }
     fallbackObserving = false;
     return true;
+  },
+
+  async updateOverlayGuide(
+    message: string,
+    stepStatus: 'on_track' | 'wrong_step' | 'completed' | 'neutral' = 'neutral',
+    targetLabel?: string | null,
+    goal?: string | null
+  ): Promise<void> {
+    if (nativeModule && typeof nativeModule.updateOverlayGuide === 'function') {
+      try {
+        await nativeModule.updateOverlayGuide(
+          message,
+          stepStatus,
+          targetLabel ?? null,
+          goal ?? null
+        );
+      } catch {
+        // Older APK without native overlay method — safely ignore
+      }
+    }
+  },
+
+  async hideOverlayGuide(): Promise<void> {
+    if (nativeModule && typeof nativeModule.hideOverlayGuide === 'function') {
+      try {
+        await nativeModule.hideOverlayGuide();
+      } catch {
+        // Safely ignore
+      }
+    }
   },
 
   async getCurrentScreenState(): Promise<ScreenStateSnapshot | null> {
@@ -183,5 +227,14 @@ export const SopanScreenEngine = {
         fallbackListeners.delete(listener);
       },
     };
+  },
+
+  addGuidanceStoppedListener(listener: () => void): { remove: () => void } {
+    if (nativeModule?.addListener) {
+      return nativeModule.addListener('onGuidanceStopped', () => {
+        listener();
+      });
+    }
+    return { remove: () => {} };
   },
 };

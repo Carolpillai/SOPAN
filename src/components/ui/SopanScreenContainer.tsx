@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -18,6 +18,7 @@ interface SopanScreenContainerProps {
   subtitle?: string;
   showBack?: boolean;
   speakText?: string;
+  autoSpeak?: boolean;
   scrollable?: boolean;
   headerRight?: React.ReactNode;
   children: React.ReactNode;
@@ -28,25 +29,40 @@ export function SopanScreenContainer({
   subtitle,
   showBack = true,
   speakText,
+  autoSpeak = true,
   scrollable = true,
   headerRight,
   children,
 }: SopanScreenContainerProps) {
   const { scaledFont, profile, language, t } = useSopan();
   const highContrast = profile?.accessibility.highContrast ?? false;
+  const voiceEnabled = profile?.accessibility.voiceOutputEnabled ?? true;
+  const speechRate = profile?.accessibility.speechRate ?? 0.9;
   const bg = highContrast ? SOPAN_COLORS.highContrastBg : SOPAN_COLORS.background;
   const textColor = highContrast ? SOPAN_COLORS.highContrastText : SOPAN_COLORS.navy;
+  const lastAutoSpokenRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!autoSpeak || !voiceEnabled) return;
+    const textToRead = speakText?.trim();
+    if (!textToRead || lastAutoSpokenRef.current === textToRead) return;
+    lastAutoSpokenRef.current = textToRead;
+    void speechService.speak(textToRead, {
+      language,
+      rate: speechRate,
+    });
+  }, [autoSpeak, voiceEnabled, speakText, language, speechRate]);
 
   const handleSpeak = () => {
     const textToRead = speakText || `${title}. ${subtitle ?? ''}`;
     void speechService.speak(textToRead, {
       language,
-      rate: profile?.accessibility.speechRate ?? 0.9,
+      rate: speechRate,
     });
   };
 
   const body = (
-    <View style={styles.contentInner}>
+    <View style={[styles.contentInner, !scrollable && styles.contentInnerFill]}>
       {subtitle ? (
         <Text
           style={[
@@ -166,6 +182,9 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: SOPAN_COLORS.border,
     gap: 10,
+    width: '100%',
+    maxWidth: 900,
+    alignSelf: 'center',
   },
   backBtn: {
     minWidth: MIN_TOUCH_TARGET,
@@ -203,9 +222,15 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: SOPAN_SPACING.md,
     paddingBottom: SOPAN_SPACING.xxl,
+    width: '100%',
+    maxWidth: 900,
+    alignSelf: 'center',
   },
   contentInner: {
     gap: SOPAN_SPACING.md,
+  },
+  contentInnerFill: {
+    flex: 1,
   },
   subtitle: {
     marginBottom: 2,

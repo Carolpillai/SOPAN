@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -8,7 +8,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import {
   RecordingPresets,
@@ -32,13 +32,15 @@ import { SopanButton } from '@/components/ui/SopanButton';
 import { MIN_TOUCH_TARGET, SOPAN_COLORS, SOPAN_RADII, SOPAN_SPACING } from '@/theme/tokens';
 
 export default function AssistantScreen() {
-  const { t, language, profile, scaledFont } = useSopan();
+  const { autovoice } = useLocalSearchParams<{ autovoice?: string }>();
+  const { t, language, profile, scaledFont, latestScreenSnapshot } = useSopan();
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const didAutoVoiceRef = useRef(false);
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
 
   const uriToBase64 = async (uri: string): Promise<string> => {
@@ -83,9 +85,18 @@ export default function AssistantScreen() {
 
     setIsLoading(true);
     try {
+      const screenContext =
+        latestScreenSnapshot && !latestScreenSnapshot.isSensitiveScreen
+          ? {
+              screenTitle: latestScreenSnapshot.screenTitle,
+              visibleText: latestScreenSnapshot.visibleText.slice(0, 12),
+              detectedButtons: latestScreenSnapshot.detectedButtons.slice(0, 8),
+            }
+          : null;
       const result = await classifyUserIntent(clean, language, {
         history: messages.slice(-10).map((m) => ({ role: m.role, text: m.text })),
         userName: profile?.preferredName,
+        screenContext,
       });
       const replyText = result.needsClarification && result.clarificationQuestion
         ? `${result.replyText}\n\n${result.clarificationQuestion}`
@@ -103,10 +114,10 @@ export default function AssistantScreen() {
       setMessages((prev) => [...prev, assistantMsg]);
       await saveConversationMessage(assistantMsg);
 
-      if (profile?.accessibility.voiceOutputEnabled) {
+      if (profile?.accessibility.voiceOutputEnabled ?? true) {
         void speechService.speak(replyText, {
           language,
-          rate: profile.accessibility.speechRate,
+          rate: profile?.accessibility.speechRate ?? 0.9,
           onStart: () => setIsSpeaking(true),
           onDone: () => setIsSpeaking(false),
           onError: () => setIsSpeaking(false),
@@ -161,6 +172,7 @@ export default function AssistantScreen() {
       setIsLoading(true);
       try {
         await audioRecorder.stop();
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
         const uri = audioRecorder.uri;
         if (!uri) {
           setVoiceNotice(t.assistant.errorMessage);
@@ -176,9 +188,18 @@ export default function AssistantScreen() {
           role: m.role,
           text: m.text,
         }));
+        const screenContext =
+          latestScreenSnapshot && !latestScreenSnapshot.isSensitiveScreen
+            ? {
+                screenTitle: latestScreenSnapshot.screenTitle,
+                visibleText: latestScreenSnapshot.visibleText.slice(0, 12),
+                detectedButtons: latestScreenSnapshot.detectedButtons.slice(0, 8),
+              }
+            : null;
         const voiceResp = await sendVoiceAudioToAI(audioBase64, mimeType, language, {
           userName: profile?.preferredName,
           recentConversation,
+          screenContext,
         });
         if (!voiceResp.ok) {
           const isQuota = voiceResp.errorDetail.includes('429');
@@ -211,10 +232,10 @@ export default function AssistantScreen() {
         await saveConversationMessage(userMsg);
         await saveConversationMessage(assistantMsg);
 
-        if (profile?.accessibility.voiceOutputEnabled) {
+        if (profile?.accessibility.voiceOutputEnabled ?? true) {
           void speechService.speak(voiceResult.replyText, {
             language,
-            rate: profile.accessibility.speechRate,
+            rate: profile?.accessibility.speechRate ?? 0.9,
             onStart: () => setIsSpeaking(true),
             onDone: () => setIsSpeaking(false),
             onError: () => setIsSpeaking(false),
@@ -242,6 +263,16 @@ export default function AssistantScreen() {
     setIsListening(true);
   };
 
+  useEffect(() => {
+    if (autovoice !== '1' || didAutoVoiceRef.current) return;
+    didAutoVoiceRef.current = true;
+    const timer = setTimeout(() => {
+      void handleVoiceTap();
+    }, 300);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autovoice]);
+
   const samples = [
     t.assistant.samplePrompt1,
     t.assistant.samplePrompt2,
@@ -252,6 +283,8 @@ export default function AssistantScreen() {
     <SopanScreenContainer
       title={t.assistant.title}
       subtitle={t.assistant.subtitle}
+      speakText={autovoice === '1' ? undefined : t.assistant.subtitle}
+      autoSpeak={autovoice !== '1'}
       scrollable={false}
     >
       {/* Quick Voice & Sample Prompts */}
@@ -269,9 +302,9 @@ export default function AssistantScreen() {
           onPress={
             isSpeaking
               ? () => {
-                  void speechService.stop();
-                  setIsSpeaking(false);
-                }
+                void speechService.stop();
+                setIsSpeaking(false);
+              }
               : () => void handleVoiceTap()
           }
           style={{ flex: 1 }}

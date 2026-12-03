@@ -11,17 +11,22 @@ class SopanScreenEngineModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("SopanScreenEngine")
 
-    Events("onScreenStateChanged")
+    Events("onScreenStateChanged", "onGuidanceStopped")
 
     OnCreate {
       SopanAccessibilityService.onStateUpdate = { snapshot ->
         sendEvent("onScreenStateChanged", snapshot)
       }
+      SopanAccessibilityService.onGuidanceStopped = {
+        sendEvent("onGuidanceStopped", emptyMap<String, Any>())
+      }
     }
 
     OnDestroy {
       SopanAccessibilityService.onStateUpdate = null
+      SopanAccessibilityService.onGuidanceStopped = null
       SopanAccessibilityService.isGuidanceActive = false
+      SopanAccessibilityService.instance?.hideOverlay()
     }
 
     AsyncFunction("getStatus") {
@@ -57,11 +62,27 @@ class SopanScreenEngineModule : Module() {
 
     AsyncFunction("stopGuidance") {
       SopanAccessibilityService.isGuidanceActive = false
+      SopanAccessibilityService.instance?.hideOverlay()
+      true
+    }
+
+    AsyncFunction("updateOverlayGuide") { message: String, stepStatus: String, targetLabel: String?, goal: String? ->
+      SopanAccessibilityService.instance?.showOrUpdateOverlay(message, stepStatus, targetLabel, goal)
+      true
+    }
+
+    AsyncFunction("hideOverlayGuide") {
+      SopanAccessibilityService.instance?.hideOverlay()
       true
     }
 
     AsyncFunction("getCurrentScreenState") {
-      SopanAccessibilityService.latestSnapshot
+      if (SopanAccessibilityService.isGuidanceActive) {
+        SopanAccessibilityService.instance?.captureActiveWindowSnapshot()
+          ?: SopanAccessibilityService.latestSnapshot
+      } else {
+        SopanAccessibilityService.latestSnapshot
+      }
     }
   }
 
