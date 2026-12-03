@@ -5,6 +5,8 @@ import { getLanguageMetadata, SupportedLanguage } from '@/i18n';
 export interface SpeakOptions {
   language: SupportedLanguage;
   rate?: number;
+  /** If false (default for passive/screen guidance), waits for current speech to finish instead of cutting off mid-sentence. */
+  interrupt?: boolean;
   onStart?: () => void;
   onDone?: () => void;
   onError?: (err: Error) => void;
@@ -28,10 +30,16 @@ interface WebSpeechRecognition {
   stop: () => void;
 }
 
+interface QueuedUtterance {
+  text: string;
+  options: SpeakOptions;
+}
+
 class SopanSpeechService {
   private lastSpokenText = '';
   private lastOptions: SpeakOptions | null = null;
   private speaking = false;
+  private queue: QueuedUtterance[] = [];
   private activeRecognition: WebSpeechRecognition | null = null;
   private cachedVoices: Map<string, string> = new Map();
 
@@ -47,7 +55,6 @@ class SopanSpeechService {
           v.language?.toLowerCase() === locale.toLowerCase() ||
           v.language?.toLowerCase().startsWith(langPrefix)
       );
-      // Prefer natural/local/female-friendly neural voices when available
       const preferred =
         matching.find((v) => /natural|neural|google|enhanced/i.test(v.name ?? '')) ??
         matching[0];
@@ -66,21 +73,37 @@ class SopanSpeechService {
     this.lastSpokenText = text;
     this.lastOptions = options;
 
-    try {
+    if (options.interrupt) {
+      this.queue = [];
       await this.stop();
+    } else if (this.speaking) {
+      // Do not interrupt herself mid-sentence; queue at most 1 upcoming thought
+      this.queue = [{ text, options }];
+      return;
+    }
+
+    await this.playUtterance(text, options);
+  }
+
+  private async playUtterance(text: string, options: SpeakOptions): Promise<void> {
+    try {
       const meta = getLanguageMetadata(options.language);
       const voiceId = await this.pickFriendlyVoice(meta.speechLocale);
       this.speaking = true;
       options.onStart?.();
 
+      // Calm, unhurried pace (0.84 default) and soft natural pitch (1.0)
+      const calmRate = Math.min(0.95, Math.max(0.72, options.rate ?? 0.84));
+
       Speech.speak(text, {
         language: meta.speechLocale,
         voice: voiceId,
-        rate: options.rate ?? 0.92,
-        pitch: 1.04, // Slightly warmer, friendly tone
+        rate: calmRate,
+        pitch: 1.0,
         onDone: () => {
           this.speaking = false;
           options.onDone?.();
+          this.flushQueue();
         },
         onStopped: () => {
           this.speaking = false;
@@ -89,6 +112,7 @@ class SopanSpeechService {
         onError: () => {
           this.speaking = false;
           options.onError?.(new Error('Text-to-speech playback failed'));
+          this.flushQueue();
         },
       });
     } catch (err) {
@@ -97,12 +121,23 @@ class SopanSpeechService {
     }
   }
 
+  private flushQueue(): void {
+    const next = this.queue.shift();
+    if (next) {
+      // Slight gentle pause before continuing
+      setTimeout(() => {
+        void this.playUtterance(next.text, next.options);
+      }, 350);
+    }
+  }
+
   public async repeatLast(): Promise<void> {
     if (!this.lastSpokenText || !this.lastOptions) return;
-    await this.speak(this.lastSpokenText, this.lastOptions);
+    await this.speak(this.lastSpokenText, { ...this.lastOptions, interrupt: true });
   }
 
   public async stop(): Promise<void> {
+    this.queue = [];
     try {
       const active = await Speech.isSpeakingAsync();
       if (active || this.speaking) {
@@ -119,11 +154,6 @@ class SopanSpeechService {
     return this.speaking;
   }
 
-  /**
-   * Starts microphone speech recognition.
-   * Uses the browser Web Speech API on Web; on native Android/iOS requires a Development Build
-   * with a native speech recognizer module.
-   */
   public startListening(options: ListenOptions): boolean {
     this.stopListening();
 

@@ -167,6 +167,22 @@ export function deterministicIntentFallback(
 ): ClassifyIntentResult {
   const q = utterance.toLowerCase();
 
+  // Grocery / Zepto / Ordering
+  if (/(zepto|blinkit|instamart|grocery|order|sabzi|milk|kirana|मंगाना|ऑर्डर|किराणा)/.test(q)) {
+    return {
+      intent: 'general_question',
+      confidence: 0.88,
+      needsClarification: false,
+      isFallback: true,
+      replyText:
+        language === 'hi'
+          ? 'बिल्कुल, आराम से समय लीजिए। ज़ेप्टो (Zepto) खोलने के लिए अपने फ़ोन पर बैंगनी रंग का आइकन ढूँढें जिस पर सफ़ेद अक्षरों में "zepto" लिखा है। सबसे ऊपर सर्च (आवर्धक लेंस) दबाकर अपनी ज़रूरत का सामान लिखें। कोई जल्दी नहीं है, मैं यहीं हूँ।'
+          : language === 'mr'
+            ? 'अजिबात घाई करू नका, आरामात वेळ घ्या. झेप्टो (Zepto) उघडण्यासाठी तुमच्या फोनवर जांभळ्या रंगाचे आयकॉन पहा ज्यावर पांढऱ्या अक्षरांत "zepto" लिहिलेले आहे. वरच्या बाजूला भिंगाचे (Search) चिन्ह दाबून हवी असलेली वस्तू शोधा. मी तुमच्या सोबतच आहे.'
+            : 'Take all the time you need—I am right here with you. To place an order on Zepto, look for the purple square icon with white "zepto" letters on your phone. Once it opens, tap the magnifying-glass search bar near the top to type what you need.',
+    };
+  }
+
   // Electricity / Bill payment
   if (/(electricity|bijli|bill|वीज|बिजली|बिल|bharna|bhara|pay)/.test(q)) {
     return {
@@ -177,10 +193,10 @@ export function deterministicIntentFallback(
       isFallback: true,
       replyText:
         language === 'hi'
-          ? 'अरे बिल्कुल, चिंता मत कीजिए! मैं आपके साथ हूँ। चलिए साथ मिलकर एक-एक कदम बिजली का बिल भरना सीखते हैं।'
+          ? 'बिल्कुल, आप आराम से अपना समय लीजिए। मैं आपके साथ हूँ। चलिए शांत मन से, एक-एक कदम बिजली का बिल भरना सीखते हैं।'
           : language === 'mr'
-            ? 'अरे अजिबात काळजी करू नका! मी तुमच्या सोबत आहे. चला आपण मिळून एक-एक पायरीने वीज बिल भरायला शिकूया.'
-            : 'Of course, my friend! Do not worry at all—I am right here with you. Let us go through your electricity bill together, one calm step at a time.',
+            ? 'अजिबात काळजी करू नका, आरामात वेळ घ्या. मी तुमच्या सोबत आहे. चला शांतपणे एक-एक पायरीने वीज बिल भरायला शिकूया.'
+            : 'Please take your time—there is no rush at all. I am right beside you, and we will go through your electricity bill together, one gentle step at a time.',
     };
   }
 
@@ -383,24 +399,28 @@ export async function interpretScreenWithAI(
   }
 
   const firstButton = snapshot.detectedButtons[0];
+  const allButtons = snapshot.detectedButtons.slice(0, 4).join(', ');
+  const appHint = snapshot.packageName.toLowerCase().includes('zepto')
+    ? ' (purple Zepto shopping app)'
+    : '';
   return {
     summary:
       language === 'hi'
-        ? `आप अभी "${snapshot.screenTitle}" स्क्रीन पर हैं।`
+        ? `आप अभी "${snapshot.screenTitle}"${appHint} स्क्रीन पर हैं।${allButtons ? ` यहाँ ये बटन दिख रहे हैं: ${allButtons}।` : ''} आराम से देखिए, कोई जल्दी नहीं है।`
         : language === 'mr'
-          ? `तुम्ही सध्या "${snapshot.screenTitle}" स्क्रीनवर आहात.`
-          : `You are currently viewing "${snapshot.screenTitle}".`,
+          ? `तुम्ही सध्या "${snapshot.screenTitle}"${appHint} स्क्रीनवर आहात.${allButtons ? ` येथे ही बटणे दिसत आहेत: ${allButtons}.` : ''} आरामात पहा, अजिबात घाई नाही.`
+          : `You are on the "${snapshot.screenTitle}"${appHint} screen.${allButtons ? ` I can see these buttons: ${allButtons}.` : ''} Take all the time you need.`,
     suggestedNextAction: firstButton
       ? language === 'hi'
-        ? `आगे बढ़ने के लिए "${firstButton}" बटन दबाएं।`
+        ? `जब आप तैयार हों, तब "${firstButton}" बटन दबाएं।`
         : language === 'mr'
-          ? `पुढे जाण्यासाठी "${firstButton}" बटण दाबा.`
-          : `Tap "${firstButton}" to continue.`
+          ? `तुम्ही तयार असाल तेव्हा "${firstButton}" बटण दाबा.`
+          : `Whenever you are ready, gently tap "${firstButton}".`
       : language === 'hi'
-        ? 'स्क्रीन पर मुख्य बटन खोजें या मार्गदर्शन शुरू करें।'
+        ? 'आराम से स्क्रीन पर मुख्य बटन देखें, मैं यहीं प्रतीक्षा कर रहा हूँ।'
         : language === 'mr'
-          ? 'स्क्रीनवरील मुख्य बटण पहा किंवा मार्गदर्शन सुरू करा.'
-          : 'Look for the main action button or start a guided lesson.',
+          ? 'स्क्रीनवर मुख्य बटण आरामात पहा, मी येथेच थांबलो आहे.'
+          : 'Look calmly for the main button on your screen—I am waiting patiently right here.',
     confidence: snapshot.confidence,
     needsClarification: snapshot.confidence < 0.7,
     isFallback: true,

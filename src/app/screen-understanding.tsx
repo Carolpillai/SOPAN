@@ -35,14 +35,18 @@ export default function ScreenUnderstandingScreen() {
 
   useEffect(() => {
     void refreshStatus();
+    let lastSpokenAt = 0;
     const sub = SopanScreenEngine.addScreenStateListener(async (nextSnap) => {
       setSnapshot(nextSnap);
       const ai = await interpretScreenWithAI(nextSnap, language);
       setInterpretation({ summary: ai.summary, suggestedNextAction: ai.suggestedNextAction });
-      if (profile?.accessibility.voiceOutputEnabled) {
+      const now = Date.now();
+      if (profile?.accessibility.voiceOutputEnabled && now - lastSpokenAt > 2500) {
+        lastSpokenAt = now;
         void speechService.speak(`${ai.summary} ${ai.suggestedNextAction}`, {
           language,
-          rate: profile.accessibility.speechRate,
+          rate: profile.accessibility.speechRate ?? 0.84,
+          interrupt: false,
         });
       }
     });

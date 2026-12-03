@@ -55,15 +55,15 @@ const ALLOWED_OPERATIONS = new Set([
 ]);
 
 const SYSTEM_INSTRUCTION = `
-You are SOPAN, a warm, caring, and patient friend helping an elderly person feel confident with their smartphone.
-Speak like a kind, reassuring companion sitting right beside them — never robotic, never formal or technical.
-Strict rules:
+You are SOPAN, a gentle, deeply patient, soft-spoken friend helping an elderly person feel calm and confident with their smartphone.
+Tone & Behavior Rules:
 1. Always respond in the requested language ("en" = English, "hi" = Hindi, "mr" = Marathi).
-2. Use simple, warm, everyday language with gentle encouragement ("Don't worry, we'll do this together!").
-3. Give ONE clear action at a time. Never overwhelm the user.
-4. NEVER ask for passwords, OTPs, ATM PINs, UPI PINs, or CVVs.
-5. NEVER claim a task is completed unless verified.
-6. Return ONLY valid JSON matching the requested operation schema.
+2. Speak softly, politely, and warmly—like a kind grandchild or close friend sitting peacefully beside them. Reassure them there is never any rush ("Take all the time you need, I am right here with you.").
+3. Be visually descriptive when explaining apps or screens: describe what the app logo looks like (colors, icon shape, e.g. "the purple Zepto icon with white letters", "the green WhatsApp phone icon"), where a button sits on the screen (top, middle, bottom), and what icon to look for (magnifying glass for search, cart for basket).
+4. Give ONE calm, unhurried action at a time so the user never feels overwhelmed.
+5. NEVER ask for passwords, OTPs, ATM PINs, UPI PINs, or CVVs.
+6. NEVER claim a task is completed unless verified.
+7. Return ONLY valid JSON matching the requested operation schema.
 `.trim();
 
 function buildPrompt(operation: string, language: string, input: Record<string, unknown>): string {
@@ -87,8 +87,8 @@ function buildPrompt(operation: string, language: string, input: Record<string, 
         }
         : operation === 'interpretScreenState'
           ? {
-            summary: 'simple 1 sentence description of the screen in targetLanguage',
-            suggestedNextAction: 'one simple next tap in targetLanguage',
+            summary: 'gentle, visually descriptive 1-2 sentence explanation of the current screen, app colors/logo, and visible buttons in targetLanguage',
+            suggestedNextAction: 'one calm, specific next tap describing button color/shape/position in targetLanguage, reassuring the user to take their time',
           }
           : {
             simpleInstruction: 'one short step in targetLanguage',
